@@ -14,6 +14,7 @@ namespace RollPlayerUITest
         public UnitTest1()
         {
             _driver = new ChromeDriver();
+            _driver.Manage().Window.Size = new System.Drawing.Size(1280, 1000);
             _wait = new WebDriverWait(_driver, TimeSpan.FromSeconds(10));
         }
 
@@ -57,6 +58,51 @@ namespace RollPlayerUITest
             _driver.Navigate().GoToUrl(BaseUrl + "games/91?endCondition=target-score&targetScore=50");
             IWebElement turn = _wait.Until(driver => driver.FindElement(By.XPath("//*[normalize-space()='Tur: Spiller 1']")));
             Assert.Equal("Tur: Spiller 1", turn.Text);
+        }
+
+        [Fact]
+        public void TestChooseDiceSides()
+        {
+            _driver.Navigate().GoToUrl(BaseUrl);
+
+            _wait.Until(driver =>
+                driver.FindElement(By.ClassName("lobby-cta"))).Click();
+
+            _wait.Until(driver =>
+                driver.FindElement(By.TagName("h2")));
+
+            IWebElement diceSidesSelect = _wait.Until(driver =>
+                driver.FindElement(By.Id("dice-sides")));
+
+            var diceSides = new SelectElement(diceSidesSelect);
+            diceSides.SelectByValue("20");
+
+            Assert.Equal("20", diceSides.SelectedOption.GetAttribute("value"));
+
+            IWebElement createButton = _wait.Until(driver =>
+            {
+                IWebElement button = driver.FindElement(By.ClassName("create-submit"));
+                return button.Displayed && button.Enabled ? button : null;
+            });
+
+            ((IJavaScriptExecutor)_driver).ExecuteScript(
+                "arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });",
+                createButton);
+            createButton.Click();
+
+            _wait.Until(driver =>
+                driver.Url.Contains("/games/") && driver.Url != BaseUrl);
+
+            IWebElement diceType = _wait.Until(driver =>
+                driver.FindElement(By.Id("dice-type")));
+            Assert.Contains("20", diceType.Text, StringComparison.OrdinalIgnoreCase);
+
+            IWebElement gameStatus = _wait.Until(driver =>
+                driver.FindElement(By.XPath(
+                    "//*[normalize-space()='Spillet er i gang']")));
+
+            Assert.Equal("Spillet er i gang", gameStatus.Text);
+
         }
 
     }
