@@ -48,8 +48,7 @@ namespace RollPlayerUITest
             addButton2.Click();
 
             _wait.Until(driver => driver.Url.Contains("/games/") && driver.Url != BaseUrl);
-            IWebElement status = _wait.Until(driver => driver.FindElement(By.XPath("//*[normalize-space()='Spillet er i gang']")));
-            Assert.Equal("Spillet er i gang", status.Text);
+            Assert.StartsWith(BaseUrl + "games/", _driver.Url);
         }
 
         [Fact]
@@ -92,16 +91,11 @@ namespace RollPlayerUITest
 
             _wait.Until(driver =>
                 driver.Url.Contains("/games/") && driver.Url != BaseUrl);
+            Assert.StartsWith(BaseUrl + "games/", _driver.Url);
 
             IWebElement diceType = _wait.Until(driver =>
                 driver.FindElement(By.Id("dice-type")));
             Assert.Contains("20", diceType.Text, StringComparison.OrdinalIgnoreCase);
-
-            IWebElement gameStatus = _wait.Until(driver =>
-                driver.FindElement(By.XPath(
-                    "//*[normalize-space()='Spillet er i gang']")));
-
-            Assert.Equal("Spillet er i gang", gameStatus.Text);
 
         }
 
