@@ -1,4 +1,5 @@
-﻿using OpenQA.Selenium;
+﻿using System.Net.Http.Json;
+using OpenQA.Selenium;
 using OpenQA.Selenium.Chrome;
 using OpenQA.Selenium.Support.UI;
 
@@ -8,6 +9,11 @@ namespace RollPlayerUITest
     {
         private static readonly string BaseUrl =
             Environment.GetEnvironmentVariable("ROLLPLAY_BASE_URL") ?? "https://kind-mud-04cf5a800.4.azurestaticapps.net/";
+
+        private static readonly string ApiUrl =
+            Environment.GetEnvironmentVariable("ROLLPLAY_API_URL") ?? "https://rollplayrest20261130125904-azhvbth8edc9avbt.norwayeast-01.azurewebsites.net/";
+
+        private static readonly HttpClient Api = new() { BaseAddress = new Uri(ApiUrl) };
 
         private const string TestPassword = "uitest-adgangskode";
 
@@ -159,6 +165,60 @@ namespace RollPlayerUITest
             string scores = _wait.Until(driver => driver.FindElement(By.ClassName("player-score"))).FindElement(By.XPath("..")).Text;
             Assert.Contains(creator, scores);
             Assert.Contains(friend, scores);
+        }
+
+        [Fact]
+        public void TestProfileNeedsLoginAndShowsNewUserWithoutGames()
+        {
+            string username = RegisterUser();
+
+            _driver.Navigate().GoToUrl(BaseUrl + "profile");
+            _wait.Until(driver => driver.Url.Contains("/login"));
+            _driver.FindElement(By.Id("login-username")).SendKeys(username);
+            _driver.FindElement(By.Id("login-password")).SendKeys(TestPassword);
+            _driver.FindElement(By.Id("login-submit")).Click();
+
+            _wait.Until(driver => driver.Url.EndsWith("/profile"));
+            Assert.Equal(username, _wait.Until(driver => driver.FindElement(By.Id("profile-username"))).Text);
+            Assert.Equal("0", _driver.FindElement(By.Id("stat-played")).Text);
+            Assert.Contains("ingen afsluttede spil", _wait.Until(driver => driver.FindElement(By.Id("history-empty"))).Text);
+        }
+
+        [Fact]
+        public void TestFinishedGameShowsInProfileHistory()
+        {
+            string friend = RegisterUser();
+            string creator = RegisterUser();
+            LogIn(creator);
+            _driver.Navigate().GoToUrl(BaseUrl + "games/new");
+
+            AddPlayer(friend);
+            new SelectElement(_driver.FindElement(By.Id("dice-sides"))).SelectByValue("6");
+            IWebElement targetScore = _driver.FindElement(By.Id("end-condition-value"));
+            targetScore.Clear();
+            targetScore.SendKeys("1");
+            ClickCreate();
+
+            _wait.Until(driver => driver.Url.Contains("/games/") && !driver.Url.Contains("/games/new"));
+            int gameId = int.Parse(new Uri(_driver.Url).Segments.Last());
+            PostRoll(gameId, playerNumber: 1, value: 6);
+            PostRoll(gameId, playerNumber: 2, value: 2);
+
+            _wait.Until(driver => driver.FindElement(By.Id("result-saved")));
+            _driver.FindElement(By.Id("profile-link")).Click();
+
+            _wait.Until(driver => driver.Url.EndsWith("/profile"));
+            IWebElement row = _wait.Until(driver => driver.FindElement(By.ClassName("history-row")));
+            Assert.Contains("Vundet", row.Text);
+            Assert.Contains(friend, row.Text);
+            Assert.Contains(gameId.ToString(), row.Text);
+            Assert.Equal("1", _driver.FindElement(By.Id("stat-won")).Text);
+        }
+
+        private static void PostRoll(int gameId, int playerNumber, int value)
+        {
+            var response = Api.PostAsJsonAsync("api/DiceRoll", new { diceGameId = gameId, playerNumber, value }).Result;
+            response.EnsureSuccessStatusCode();
         }
 
         private string RegisterUser()
