@@ -6,7 +6,10 @@ namespace RollPlayerUITest
 {
     public class UnitTest1 : IDisposable
     {
-        private const string BaseUrl = "https://kind-mud-04cf5a800.4.azurestaticapps.net/";
+        private static readonly string BaseUrl =
+            Environment.GetEnvironmentVariable("ROLLPLAY_BASE_URL") ?? "https://kind-mud-04cf5a800.4.azurestaticapps.net/";
+
+        private const string TestPassword = "uitest-adgangskode";
 
         private readonly IWebDriver _driver;
         private readonly WebDriverWait _wait;
@@ -36,16 +39,17 @@ namespace RollPlayerUITest
         [Fact]
         public void TestCreateNewGame()
         {
-            // Navigate to the application
+            string friend = RegisterUser();
+            LogIn(RegisterUser());
             _driver.Navigate().GoToUrl(BaseUrl);
 
-            IWebElement addButton = _driver.FindElement(By.ClassName("lobby-cta"));
+            IWebElement addButton = _wait.Until(driver => driver.FindElement(By.ClassName("lobby-cta")));
             addButton.Click();
 
-            Assert.Equal("Opret nyt spil", _driver.FindElement(By.TagName("h2")).Text);
+            Assert.Equal("Opret nyt spil", _wait.Until(driver => driver.FindElement(By.TagName("h2"))).Text);
+            AddPlayer(friend);
 
-            IWebElement addButton2 = _driver.FindElement(By.ClassName("create-submit"));
-            addButton2.Click();
+            ClickCreate();
 
             _wait.Until(driver => driver.Url.Contains("/games/") && driver.Url != BaseUrl);
             Assert.StartsWith(BaseUrl + "games/", _driver.Url);
@@ -62,6 +66,8 @@ namespace RollPlayerUITest
         [Fact]
         public void TestChooseDiceSides()
         {
+            string friend = RegisterUser();
+            LogIn(RegisterUser());
             _driver.Navigate().GoToUrl(BaseUrl);
 
             _wait.Until(driver =>
@@ -73,21 +79,14 @@ namespace RollPlayerUITest
             IWebElement diceSidesSelect = _wait.Until(driver =>
                 driver.FindElement(By.Id("dice-sides")));
 
+            AddPlayer(friend);
+
             var diceSides = new SelectElement(diceSidesSelect);
             diceSides.SelectByValue("20");
 
             Assert.Equal("20", diceSides.SelectedOption.GetAttribute("value"));
 
-            IWebElement createButton = _wait.Until(driver =>
-            {
-                IWebElement button = driver.FindElement(By.ClassName("create-submit"));
-                return button.Displayed && button.Enabled ? button : null;
-            });
-
-            ((IJavaScriptExecutor)_driver).ExecuteScript(
-                "arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });",
-                createButton);
-            createButton.Click();
+            ClickCreate();
 
             _wait.Until(driver =>
                 driver.Url.Contains("/games/") && driver.Url != BaseUrl);
@@ -97,6 +96,122 @@ namespace RollPlayerUITest
                 driver.FindElement(By.Id("dice-type")));
             Assert.Contains("20", diceType.Text, StringComparison.OrdinalIgnoreCase);
 
+        }
+
+        [Fact]
+        public void TestCreateGameRequiresLogin()
+        {
+            _driver.Navigate().GoToUrl(BaseUrl);
+
+            _wait.Until(driver => driver.FindElement(By.Id("lobby-login-link")));
+            Assert.Empty(_driver.FindElements(By.ClassName("lobby-cta")));
+
+            _driver.Navigate().GoToUrl(BaseUrl + "games/new");
+
+            _wait.Until(driver => driver.Url.Contains("/login"));
+            Assert.Equal("Log ind", _wait.Until(driver => driver.FindElement(By.TagName("h2"))).Text);
+        }
+
+        [Fact]
+        public void TestCreateGameWithoutPlayerShowsError()
+        {
+            LogIn(RegisterUser());
+            _driver.Navigate().GoToUrl(BaseUrl + "games/new");
+
+            _wait.Until(driver => driver.FindElement(By.Id("player-select")));
+            ClickCreate();
+
+            IWebElement error = _wait.Until(driver => driver.FindElement(By.Id("create-error")));
+            Assert.Equal("Tilføj mindst én medspiller.", error.Text);
+            Assert.EndsWith("/games/new", _driver.Url);
+        }
+
+        [Fact]
+        public void TestPlayerPickerStopsAtFourPlayers()
+        {
+            string[] friends = [RegisterUser(), RegisterUser(), RegisterUser()];
+            LogIn(RegisterUser());
+            _driver.Navigate().GoToUrl(BaseUrl + "games/new");
+
+            foreach (string friend in friends)
+            {
+                AddPlayer(friend);
+            }
+
+            _wait.Until(driver => driver.FindElement(By.Id("players-full")));
+            Assert.Empty(_driver.FindElements(By.Id("player-select")));
+            Assert.Equal(4, _driver.FindElements(By.CssSelector("#selected-players li")).Count);
+        }
+
+        [Fact]
+        public void TestGameRoomShowsChosenPlayers()
+        {
+            string friend = RegisterUser();
+            string creator = RegisterUser();
+            LogIn(creator);
+            _driver.Navigate().GoToUrl(BaseUrl + "games/new");
+
+            AddPlayer(friend);
+            ClickCreate();
+
+            IWebElement turn = _wait.Until(driver => driver.FindElement(By.XPath($"//*[normalize-space()='Tur: {creator}']")));
+            Assert.Equal($"Tur: {creator}", turn.Text);
+            string scores = _wait.Until(driver => driver.FindElement(By.ClassName("player-score"))).FindElement(By.XPath("..")).Text;
+            Assert.Contains(creator, scores);
+            Assert.Contains(friend, scores);
+        }
+
+        private string RegisterUser()
+        {
+            string username = "uitest-" + Guid.NewGuid().ToString("N")[..10];
+            _driver.Navigate().GoToUrl(BaseUrl + "register");
+
+            _wait.Until(driver => driver.FindElement(By.Id("register-username"))).SendKeys(username);
+            _driver.FindElement(By.Id("register-password")).SendKeys(TestPassword);
+            _driver.FindElement(By.Id("register-submit")).Click();
+
+            _wait.Until(driver => driver.FindElement(By.Id("register-success")));
+            return username;
+        }
+
+        private void LogIn(string username)
+        {
+            _driver.Navigate().GoToUrl(BaseUrl + "login");
+
+            _wait.Until(driver => driver.FindElement(By.Id("login-username"))).SendKeys(username);
+            _driver.FindElement(By.Id("login-password")).SendKeys(TestPassword);
+            _driver.FindElement(By.Id("login-submit")).Click();
+
+            _wait.Until(driver => driver.FindElement(By.Id("session-username")).Text == username);
+        }
+
+        private void AddPlayer(string username)
+        {
+            IWebElement playerSelect = _wait.Until(driver => driver.FindElement(By.Id("player-select")));
+            new SelectElement(playerSelect).SelectByText(username);
+            _driver.FindElement(By.Id("add-player")).Click();
+
+            _wait.Until(driver => driver.FindElement(By.Id("selected-players")).Text.Contains(username));
+        }
+
+        private void ClickCreate()
+        {
+            IWebElement createButton = _wait.Until(driver =>
+            {
+                IWebElement button = driver.FindElement(By.ClassName("create-submit"));
+                return button.Displayed && button.Enabled ? button : null;
+            });
+            var js = (IJavaScriptExecutor)_driver;
+            js.ExecuteScript("arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });", createButton);
+
+            try
+            {
+                createButton.Click();
+            }
+            catch (ElementClickInterceptedException)
+            {
+                js.ExecuteScript("arguments[0].click();", createButton);
+            }
         }
 
     }
