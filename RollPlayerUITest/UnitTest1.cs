@@ -1,4 +1,5 @@
-﻿using System.Net.Http.Json;
+﻿using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using OpenQA.Selenium;
 using OpenQA.Selenium.Chrome;
 using OpenQA.Selenium.Support.UI;
@@ -215,6 +216,77 @@ namespace RollPlayerUITest
             Assert.Equal("1", _driver.FindElement(By.Id("stat-won")).Text);
         }
 
+        [Fact]
+        public void TestCreatorEndsGameEarlyAndWinsOnPoints()
+        {
+            string friend = RegisterUser();
+            string creator = RegisterUser();
+            LogIn(creator);
+            int gameId = CreateGameWith(friend);
+            PostRoll(gameId, playerNumber: 1, value: 6);
+            PostRoll(gameId, playerNumber: 2, value: 2);
+            PostRoll(gameId, playerNumber: 1, value: 3);
+
+            ClickWhenReady(By.Id("end-game-button"));
+            IWebElement dialog = _wait.Until(driver => driver.FindElement(By.Id("end-game-dialog")));
+            _wait.Until(_ => dialog.Text.Contains($"{creator} vinder spillet."));
+            ClickWhenReady(By.Id("confirm-end-game"));
+
+            _wait.Until(driver => driver.Url.TrimEnd('/') == BaseUrl.TrimEnd('/'));
+            _driver.Navigate().GoToUrl(BaseUrl + "profile");
+            IWebElement row = _wait.Until(driver => driver.FindElement(By.ClassName("history-row")));
+            Assert.Contains("Vundet", row.Text);
+            Assert.Contains(gameId.ToString(), row.Text);
+        }
+
+        [Fact]
+        public void TestOtherPlayerSeesGameEndedEarly()
+        {
+            string friend = RegisterUser();
+            string creator = RegisterUser();
+            LogIn(creator);
+            int gameId = CreateGameWith(friend);
+            string gameUrl = _driver.Url;
+            PostRoll(gameId, playerNumber: 1, value: 2);
+            PostRoll(gameId, playerNumber: 2, value: 5);
+
+            LogIn(friend);
+            _driver.Navigate().GoToUrl(gameUrl);
+            _wait.Until(driver => driver.FindElements(By.ClassName("player-score")).Any(score => score.Text.Contains(creator)));
+            Assert.Empty(_driver.FindElements(By.Id("end-game-button")));
+
+            StopGameAs(creator, gameId);
+
+            IWebElement panel = _wait.Until(driver => driver.FindElement(By.ClassName("game-end-panel")));
+            Assert.Contains("afsluttet før tid", panel.Text, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains($"{friend} vinder!", panel.Text);
+            _wait.Until(driver => driver.FindElement(By.Id("result-saved")));
+        }
+
+        private int CreateGameWith(string friend)
+        {
+            _driver.Navigate().GoToUrl(BaseUrl + "games/new");
+            AddPlayer(friend);
+            new SelectElement(_driver.FindElement(By.Id("dice-sides"))).SelectByValue("6");
+            ClickCreate();
+
+            _wait.Until(driver => driver.Url.Contains("/games/") && !driver.Url.Contains("/games/new"));
+            return int.Parse(new Uri(_driver.Url).Segments.Last());
+        }
+
+        private static void StopGameAs(string username, int gameId)
+        {
+            var login = Api.PostAsJsonAsync("api/Auth/login", new { username, password = TestPassword }).Result;
+            login.EnsureSuccessStatusCode();
+            string token = login.Content.ReadFromJsonAsync<LoginResponse>().Result!.Token;
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"api/DiceGame/{gameId}/stop");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            Api.SendAsync(request).Result.EnsureSuccessStatusCode();
+        }
+
+        private sealed record LoginResponse(string Token);
+
         private static void PostRoll(int gameId, int playerNumber, int value)
         {
             var response = Api.PostAsJsonAsync("api/DiceRoll", new { diceGameId = gameId, playerNumber, value }).Result;
@@ -252,6 +324,26 @@ namespace RollPlayerUITest
             _driver.FindElement(By.Id("add-player")).Click();
 
             _wait.Until(driver => driver.FindElement(By.Id("selected-players")).Text.Contains(username));
+        }
+
+        private void ClickWhenReady(By locator)
+        {
+            IWebElement element = _wait.Until(driver =>
+            {
+                IWebElement found = driver.FindElement(locator);
+                return found.Displayed && found.Enabled ? found : null;
+            });
+            var js = (IJavaScriptExecutor)_driver;
+            js.ExecuteScript("arguments[0].scrollIntoView({ block: 'center', inline: 'nearest' });", element);
+
+            try
+            {
+                element.Click();
+            }
+            catch (ElementClickInterceptedException)
+            {
+                js.ExecuteScript("arguments[0].click();", element);
+            }
         }
 
         private void ClickCreate()
